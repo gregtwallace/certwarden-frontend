@@ -1,7 +1,13 @@
 import { type FC, type ReactNode } from 'react';
-import { type storedAuthorizationType, parseStoredAuthorizationType } from '../types/api';
+import {
+  type storedAuthorizationType,
+  parseAuthorizationResponseType,
+  parseStoredAuthorizationType,
+} from '../types/api';
 
 import { createContext, useCallback, useEffect, useState } from 'react';
+import axios from 'axios';
+import { axiosConfig } from '../helpers/axios';
 
 // global idle logout timer
 let logoutTimer: number;
@@ -114,6 +120,10 @@ const AuthProvider: FC<AuthProviderProps> = (props) => {
   // logged in state for rendering
   const [isLoggedIn, setIsLoggedIn] = useState(!!getAuth());
 
+  // sessionStorage is per tab, so a new tab starts without auth; hold rendering
+  // until the shared session cookie is tried for a refresh
+  const [isCheckingSession, setIsCheckingSession] = useState(!isLoggedIn);
+
   // any time setAuth is called, it should save storage and update isLoggedIn
   // and reset the idle logout timer
   const setAuth = useCallback(
@@ -140,11 +150,30 @@ const AuthProvider: FC<AuthProviderProps> = (props) => {
     };
   }, [isLoggedIn, setAuth]);
 
+  // on mount, if no auth in this tab, try to restore it from the session cookie
+  useEffect(() => {
+    if (!isCheckingSession) {
+      return;
+    }
+
+    axios({ ...axiosConfig, method: 'POST', url: '/v1/app/auth/refresh' })
+      .then((response) => {
+        setAuth(parseAuthorizationResponseType(response.data).authorization);
+      })
+      .catch(() => {
+        // no valid session, show login
+      })
+      .finally(() => {
+        setIsCheckingSession(false);
+      });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   return (
     <AuthContext.Provider
       value={{ isLoggedIn, getAccessToken, getUserType, setAuth }}
     >
-      {children}
+      {isCheckingSession ? null : children}
     </AuthContext.Provider>
   );
 };
